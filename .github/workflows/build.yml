@@ -1,5 +1,10 @@
 name: build-apk
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,11 +31,17 @@ jobs:
           cp $OUT/base.apk $OUT/unaligned.apk
           (cd $OUT/dex && zip -q ../unaligned.apk classes.dex)
           "$BT/zipalign" -f -p 4 $OUT/unaligned.apk $OUT/aligned.apk
-          keytool -genkeypair -keystore $OUT/k.jks -storepass android -keypass android -alias k \
-              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Ivmech" -noprompt
-          "$BT/apksigner" sign --ks $OUT/k.jks --ks-pass pass:android --key-pass pass:android \
+          "$BT/apksigner" sign --ks signing.jks --ks-pass pass:android --key-pass pass:android \
               --out BebekKilidi.apk $OUT/aligned.apk
           "$BT/apksigner" verify BebekKilidi.apk
           ls -la BebekKilidi.apk
       - uses: actions/upload-artifact@v4
         with: { name: BebekKilidi-apk, path: BebekKilidi.apk }
+      - name: Publish APK to 'apk' branch
+        run: |
+          set -eux
+          mkdir /tmp/pub && cp BebekKilidi.apk /tmp/pub/
+          cd /tmp/pub && git init -q -b apk
+          git -c user.name=ci -c user.email=ci@ivmech.com add BebekKilidi.apk
+          git -c user.name=ci -c user.email=ci@ivmech.com commit -qm "APK ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" apk
