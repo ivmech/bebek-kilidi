@@ -305,13 +305,18 @@ public class LockService extends Service {
                     return;
                 }
                 holdButton.setProgress(p);
+                int left = (int) Math.ceil((holdMs - (SystemClock.uptimeMillis() - holdStart)) / 1000.0);
+                if (left != shownSec) {
+                    shownSec = left;
+                    showHint("Basılı tut… " + left, holdMs);
+                }
                 postOnAnimation(this);
             }
         };
-        private final Rect hitRect = new Rect();
         private boolean holding = false;
         private long holdStart = 0;
         private float downX, downY;
+        private int shownSec = -1;
 
         LockView(Context c) {
             super(c);
@@ -335,10 +340,11 @@ public class LockService extends Service {
             addView(hint, hp);
 
             holdButton = new HoldButton(c);
+            // Large view: small icon in the centre, big progress ring around it (visible outside the finger).
             FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
-                    dp(56), dp(56), Gravity.TOP | Gravity.END);
-            bp.topMargin = dp(110);
-            bp.rightMargin = dp(16);
+                    dp(HoldButton.SIZE_DP), dp(HoldButton.SIZE_DP), Gravity.TOP | Gravity.END);
+            bp.topMargin = dp(80);
+            bp.rightMargin = 0;
             addView(holdButton, bp);
         }
 
@@ -386,9 +392,9 @@ public class LockService extends Service {
         }
 
         private boolean isOnButton(float x, float y) {
-            holdButton.getHitRect(hitRect);
-            hitRect.inset(-dp(10), -dp(10));
-            return hitRect.contains((int) x, (int) y);
+            float cx = holdButton.getLeft() + holdButton.getWidth() / 2f;
+            float cy = holdButton.getTop() + holdButton.getHeight() / 2f;
+            return Math.hypot(x - cx, y - cy) <= dp(HoldButton.ICON_R_DP + 12);
         }
 
         private void startHold(float x, float y) {
@@ -396,7 +402,7 @@ public class LockService extends Service {
             holdStart = SystemClock.uptimeMillis();
             downX = x;
             downY = y;
-            showHint("Basılı tut…", holdMs);
+            shownSec = -1;
             postOnAnimation(tick);
         }
 
@@ -408,9 +414,15 @@ public class LockService extends Service {
         }
     }
 
-    /** Small semi-transparent lock icon with a progress ring. */
+    /** Semi-transparent lock icon; while held, a large progress ring is drawn around it. */
     private class HoldButton extends View {
+        static final int SIZE_DP = 160;   // view size (ring lives inside it)
+        static final int ICON_R_DP = 28;  // icon disc radius
+        static final int RING_R_DP = 66;  // ring radius, well outside a fingertip
+
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF arc = new RectF();
@@ -418,34 +430,40 @@ public class LockService extends Service {
 
         HoldButton(Context c) {
             super(c);
-            fill.setColor(0x55000000);
+            fill.setColor(0x80000000);
+            shadow.setStyle(Paint.Style.STROKE);
+            shadow.setStrokeWidth(dp(14));
+            shadow.setColor(0x66000000);
+            track.setStyle(Paint.Style.STROKE);
+            track.setStrokeWidth(dp(10));
+            track.setColor(0x55FFFFFF);
             ring.setStyle(Paint.Style.STROKE);
-            ring.setStrokeWidth(dp(4));
+            ring.setStrokeWidth(dp(10));
             ring.setStrokeCap(Paint.Cap.ROUND);
             ring.setColor(0xFF66BB6A);
             text.setTextAlign(Paint.Align.CENTER);
-            text.setTextSize(dp(22));
-            setAlpha(0.7f);
+            text.setTextSize(dp(24));
         }
 
         void setProgress(float p) {
             progress = p;
-            setAlpha(p > 0f ? 1f : 0.7f);
             invalidate();
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float w = getWidth(), h = getHeight();
-            float cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f;
-            canvas.drawCircle(cx, cy, r, fill);
-            Paint.FontMetrics fm = text.getFontMetrics();
-            canvas.drawText("🔒", cx, cy - (fm.ascent + fm.descent) / 2f, text);
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
             if (progress > 0f) {
-                float inset = ring.getStrokeWidth() / 2f;
-                arc.set(inset, inset, w - inset, h - inset);
+                float rr = dp(RING_R_DP);
+                arc.set(cx - rr, cy - rr, cx + rr, cy + rr);
+                canvas.drawCircle(cx, cy, rr, shadow);
+                canvas.drawCircle(cx, cy, rr, track);
                 canvas.drawArc(arc, -90f, 360f * progress, false, ring);
             }
+            fill.setAlpha(progress > 0f ? 0xB0 : 0x80);
+            canvas.drawCircle(cx, cy, dp(ICON_R_DP), fill);
+            Paint.FontMetrics fm = text.getFontMetrics();
+            canvas.drawText("🔒", cx, cy - (fm.ascent + fm.descent) / 2f, text);
         }
     }
 
