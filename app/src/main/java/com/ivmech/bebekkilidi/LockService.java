@@ -386,7 +386,7 @@ public class LockService extends Service {
             holdStart = SystemClock.uptimeMillis();
             downX = x;
             downY = y;
-            showHint("Basılı tut…", 1500);
+            showHint("Basılı tut…", HOLD_MS);
             postOnAnimation(tick);
         }
 
