@@ -8,9 +8,12 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
 import android.os.Build;
@@ -41,7 +44,7 @@ public class LockService extends Service {
 
     private static final String CHANNEL_ID = "bebek_kilidi";
     private static final int NOTIF_ID = 42;
-    private static final long UNLOCK_WINDOW_MS = 4000;
+    private static final long HOLD_MS = 5000;
 
     private WindowManager wm;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -245,7 +248,7 @@ public class LockService extends Service {
 
         try {
             wm.addView(lockView, lp);
-            lockView.showHint("Kilitli  ↖ ↗ ↘ ↙", 3000);
+            lockView.showHint("Kilitli · açmak için 🔒 simgesine 5 sn basılı tut", 3000);
         } catch (RuntimeException e) {
             lockView = null;
             showBubble();
@@ -267,17 +270,38 @@ public class LockService extends Service {
         lockView = null;
     }
 
-    /** Transparent full-screen view that swallows every touch; unlock = tap 4 corners clockwise from top-left. */
+    /**
+     * Transparent full-screen view that swallows every touch.
+     * Unlock: press and hold the lock icon (top-right) with ONE finger for HOLD_MS without moving.
+     * A second finger / palm anywhere, or moving away, cancels the hold.
+     */
     private class LockView extends FrameLayout {
         private final TextView hint;
+        private final HoldButton holdButton;
         private final Runnable fadeOut = new Runnable() {
             @Override
             public void run() {
                 hint.animate().alpha(0f).setDuration(400).start();
             }
         };
-        private int step = 0;
-        private long firstTapAt = 0;
+        private final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (!holding) return;
+                float p = (SystemClock.uptimeMillis() - holdStart) / (float) HOLD_MS;
+                if (p >= 1f) {
+                    cancelHold();
+                    unlock();
+                    return;
+                }
+                holdButton.setProgress(p);
+                postOnAnimation(this);
+            }
+        };
+        private final Rect hitRect = new Rect();
+        private boolean holding = false;
+        private long holdStart = 0;
+        private float downX, downY;
 
         LockView(Context c) {
             super(c);
@@ -296,7 +320,16 @@ public class LockService extends Service {
                     LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
                     Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             hp.topMargin = dp(48);
+            hp.leftMargin = dp(16);
+            hp.rightMargin = dp(16);
             addView(hint, hp);
+
+            holdButton = new HoldButton(c);
+            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
+                    dp(56), dp(56), Gravity.TOP | Gravity.END);
+            bp.topMargin = dp(110);
+            bp.rightMargin = dp(16);
+            addView(holdButton, bp);
         }
 
         void showHint(String text, long durationMs) {
@@ -322,47 +355,86 @@ public class LockService extends Service {
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent e) {
-            int a = e.getActionMasked();
-            if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
-                int i = e.getActionIndex();
-                onTap(e.getX(i), e.getY(i));
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (isOnButton(e.getX(), e.getY())) startHold(e.getX(), e.getY());
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    cancelHold(); // second finger / palm => not a deliberate adult press
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (holding && Math.hypot(e.getX() - downX, e.getY() - downY) > dp(20)) cancelHold();
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    cancelHold();
+                    break;
+                default:
+                    break;
             }
             return true; // swallow everything
         }
 
-        private int cornerOf(float x, float y) {
-            int w = getWidth(), h = getHeight();
-            float zone = Math.max(dp(90), Math.min(w, h) * 0.18f);
-            boolean left = x < zone, right = x > w - zone, top = y < zone, bottom = y > h - zone;
-            if (top && left) return 0;
-            if (top && right) return 1;
-            if (bottom && right) return 2;
-            if (bottom && left) return 3;
-            return -1;
+        private boolean isOnButton(float x, float y) {
+            holdButton.getHitRect(hitRect);
+            hitRect.inset(-dp(10), -dp(10));
+            return hitRect.contains((int) x, (int) y);
         }
 
-        private void onTap(float x, float y) {
-            long now = SystemClock.uptimeMillis();
-            if (step > 0 && now - firstTapAt > UNLOCK_WINDOW_MS) step = 0;
+        private void startHold(float x, float y) {
+            holding = true;
+            holdStart = SystemClock.uptimeMillis();
+            downX = x;
+            downY = y;
+            showHint("Basılı tut…", 1500);
+            postOnAnimation(tick);
+        }
 
-            int c = cornerOf(x, y);
-            if (c == step) {
-                if (step == 0) firstTapAt = now;
-                step++;
-            } else {
-                step = (c == 0) ? 1 : 0;
-                if (step == 1) firstTapAt = now;
-            }
+        private void cancelHold() {
+            if (!holding) return;
+            holding = false;
+            removeCallbacks(tick);
+            holdButton.setProgress(0f);
+        }
+    }
 
-            if (step >= 4) {
-                step = 0;
-                unlock();
-                return;
-            }
-            if (step > 0) {
-                StringBuilder sb = new StringBuilder("Kilit açılıyor ");
-                for (int k = 0; k < 4; k++) sb.append(k < step ? '●' : '○');
-                showHint(sb.toString(), 1500);
+    /** Small semi-transparent lock icon with a progress ring. */
+    private class HoldButton extends View {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF arc = new RectF();
+        private float progress = 0f;
+
+        HoldButton(Context c) {
+            super(c);
+            fill.setColor(0x55000000);
+            ring.setStyle(Paint.Style.STROKE);
+            ring.setStrokeWidth(dp(4));
+            ring.setStrokeCap(Paint.Cap.ROUND);
+            ring.setColor(0xFF66BB6A);
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTextSize(dp(22));
+            setAlpha(0.7f);
+        }
+
+        void setProgress(float p) {
+            progress = p;
+            setAlpha(p > 0f ? 1f : 0.7f);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f;
+            canvas.drawCircle(cx, cy, r, fill);
+            Paint.FontMetrics fm = text.getFontMetrics();
+            canvas.drawText("🔒", cx, cy - (fm.ascent + fm.descent) / 2f, text);
+            if (progress > 0f) {
+                float inset = ring.getStrokeWidth() / 2f;
+                arc.set(inset, inset, w - inset, h - inset);
+                canvas.drawArc(arc, -90f, 360f * progress, false, ring);
             }
         }
     }
