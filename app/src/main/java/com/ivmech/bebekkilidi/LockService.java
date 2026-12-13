@@ -44,7 +44,13 @@ public class LockService extends Service {
 
     private static final String CHANNEL_ID = "bebek_kilidi";
     private static final int NOTIF_ID = 42;
-    private static final long HOLD_MS = 5000;
+    public static final String PREFS = "ayarlar";
+    public static final String KEY_HOLD_SEC = "hold_sec";
+    public static final int DEFAULT_HOLD_SEC = 5;
+    public static final int MIN_HOLD_SEC = 1;
+    public static final int MAX_HOLD_SEC = 10;
+
+    private long holdMs = DEFAULT_HOLD_SEC * 1000L;
 
     private WindowManager wm;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -227,6 +233,10 @@ public class LockService extends Service {
         if (lockView != null) return;
         removeBubble();
 
+        int sec = getSharedPreferences(PREFS, MODE_PRIVATE).getInt(KEY_HOLD_SEC, DEFAULT_HOLD_SEC);
+        sec = Math.max(MIN_HOLD_SEC, Math.min(MAX_HOLD_SEC, sec));
+        holdMs = sec * 1000L;
+
         lockView = new LockView(this);
 
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -248,7 +258,7 @@ public class LockService extends Service {
 
         try {
             wm.addView(lockView, lp);
-            lockView.showHint("Kilitli · açmak için 🔒 simgesine 5 sn basılı tut", 3000);
+            lockView.showHint("Kilitli · açmak için 🔒 simgesine " + sec + " sn basılı tut", 3000);
         } catch (RuntimeException e) {
             lockView = null;
             showBubble();
@@ -272,7 +282,7 @@ public class LockService extends Service {
 
     /**
      * Transparent full-screen view that swallows every touch.
-     * Unlock: press and hold the lock icon (top-right) with ONE finger for HOLD_MS without moving.
+     * Unlock: press and hold the lock icon (top-right) with ONE finger for the configured time without moving.
      * A second finger / palm anywhere, or moving away, cancels the hold.
      */
     private class LockView extends FrameLayout {
@@ -288,7 +298,7 @@ public class LockService extends Service {
             @Override
             public void run() {
                 if (!holding) return;
-                float p = (SystemClock.uptimeMillis() - holdStart) / (float) HOLD_MS;
+                float p = (SystemClock.uptimeMillis() - holdStart) / (float) holdMs;
                 if (p >= 1f) {
                     cancelHold();
                     unlock();
@@ -386,7 +396,7 @@ public class LockService extends Service {
             holdStart = SystemClock.uptimeMillis();
             downX = x;
             downY = y;
-            showHint("Basılı tut…", HOLD_MS);
+            showHint("Basılı tut…", holdMs);
             postOnAnimation(tick);
         }
 

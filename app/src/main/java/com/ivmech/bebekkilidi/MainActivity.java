@@ -15,6 +15,8 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.content.SharedPreferences;
 import android.widget.TextView;
 
 public class MainActivity extends Activity {
@@ -67,6 +69,40 @@ public class MainActivity extends Activity {
         });
         root.addView(btnStop);
 
+        final SharedPreferences prefs = getSharedPreferences(LockService.PREFS, MODE_PRIVATE);
+        int savedSec = prefs.getInt(LockService.KEY_HOLD_SEC, LockService.DEFAULT_HOLD_SEC);
+        savedSec = Math.max(LockService.MIN_HOLD_SEC, Math.min(LockService.MAX_HOLD_SEC, savedSec));
+
+        final TextView holdLabel = new TextView(this);
+        holdLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        holdLabel.setTextColor(Color.BLACK);
+        holdLabel.setPadding(0, dp(24), 0, dp(4));
+        holdLabel.setText(holdText(savedSec));
+        root.addView(holdLabel);
+
+        SeekBar holdBar = new SeekBar(this);
+        holdBar.setMax(LockService.MAX_HOLD_SEC - LockService.MIN_HOLD_SEC);
+        holdBar.setProgress(savedSec - LockService.MIN_HOLD_SEC);
+        holdBar.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        holdBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                int sec = progress + LockService.MIN_HOLD_SEC;
+                holdLabel.setText(holdText(sec));
+                prefs.edit().putInt(LockService.KEY_HOLD_SEC, sec).apply();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar sb) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar sb) {
+            }
+        });
+        root.addView(holdBar);
+
         TextView help = new TextView(this);
         help.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         help.setTextColor(Color.DKGRAY);
@@ -75,7 +111,7 @@ public class MainActivity extends Activity {
                 "Kullanım:\n"
                 + "• Balonu başlat. Ekranda yeşil kilit balonu çıkar (sürükleyip kenara koyabilirsin).\n"
                 + "• WhatsApp görüntülü görüşme açıkken balona dokun → ekran dokunmaya kapanır, görüntü ve ses devam eder.\n"
-                + "• Kilidi açmak: sağ üstteki 🔒 simgesine TEK parmakla 5 saniye basılı tut (halka dolunca açılır). "
+                + "• Kilidi açmak: sağ üstteki 🔒 simgesine TEK parmakla ayarladığın süre kadar basılı tut (halka dolunca açılır). "
                 + "Parmak kayarsa veya ikinci parmak/avuç değerse sayaç sıfırlanır.\n\n"
                 + "Kaydırma hareketlerini (alttan yukarı = ana ekran, kenardan = geri) hiçbir uygulama tam engelleyemez. "
                 + "Bunun için HyperOS 'Screen pinning' özelliğini de aç:\n"
@@ -112,6 +148,10 @@ public class MainActivity extends Activity {
         } else {
             status.setText("Hazır. Balonu başlat.");
         }
+    }
+
+    private static String holdText(int sec) {
+        return "Kilit açma süresi (🔒 basılı tutma): " + sec + " sn";
     }
 
     private Button makeButton(String text) {
